@@ -1,0 +1,80 @@
+/** Thin client for the gateway dashboard API + SSE event stream. */
+
+export interface GatewayConfig {
+  chainId: number;
+  escrowAddress: string;
+  usdcAddress: string;
+  explorerUrl: string;
+  provider: string;
+  explorerTxBase: string;
+}
+
+export interface ReceiptView {
+  agent: string;
+  provider: string;
+  toolName: string;
+  nonce: string;
+  amount: string;
+  amountDisplay: string;
+  settled: boolean;
+  settleTx: string | null;
+  at: number;
+}
+
+export type ArcMeterEvent =
+  | { type: "deposit"; agent: string; amount: string; at: number }
+  | { type: "receipt"; agent: string; provider: string; toolName: string; nonce: string; amount: string; at: number }
+  | { type: "low_balance"; agent: string; available: string; deposited: string; ratio: number; at: number }
+  | { type: "settled"; provider: string; txHash: string; count: number; total: string; at: number };
+
+export interface SettlementView {
+  provider: string;
+  txHash: string;
+  count: number;
+  total: string;
+  totalDisplay: string;
+  explorerUrl: string | null;
+}
+
+export async function fetchConfig(): Promise<GatewayConfig> {
+  return (await fetch("/api/config")).json();
+}
+
+export async function fetchReceipts(): Promise<ReceiptView[]> {
+  const { receipts } = await (await fetch("/api/receipts?limit=200")).json();
+  return receipts;
+}
+
+export async function fetchBalance(agent: string) {
+  return (await fetch(`/api/balance/${agent}`)).json() as Promise<{
+    deposited: string;
+    spent: string;
+    available: string;
+  }>;
+}
+
+export async function triggerSettle(): Promise<SettlementView[]> {
+  const res = await fetch("/api/settle", { method: "POST" });
+  if (!res.ok) throw new Error((await res.json()).error ?? "settle failed");
+  return (await res.json()).settlements;
+}
+
+export function subscribeEvents(onEvent: (e: ArcMeterEvent) => void): () => void {
+  const es = new EventSource("/api/events");
+  es.onmessage = (msg) => {
+    try {
+      onEvent(JSON.parse(msg.data));
+    } catch {
+      /* ignore keep-alives */
+    }
+  };
+  return () => es.close();
+}
+
+/** Format 6-decimal USDC base units (string/bigint) to a "$x.xx" display. */
+export function formatUsdc(baseUnits: string | bigint): string {
+  const n = typeof baseUnits === "bigint" ? baseUnits : BigInt(baseUnits || "0");
+  const whole = n / 1_000_000n;
+  const frac = (n % 1_000_000n).toString().padStart(6, "0").slice(0, 4);
+  return `$${whole}.${frac}`;
+}

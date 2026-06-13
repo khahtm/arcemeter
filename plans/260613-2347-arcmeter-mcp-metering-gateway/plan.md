@@ -1,5 +1,5 @@
 ---
-status: in_progress
+status: done
 created: 2026-06-13
 slug: arcmeter-mcp-metering-gateway
 source_prd: C:/Users/Aster/Downloads/arcmeter-prd.md
@@ -24,11 +24,11 @@ TS / Node 24 / pnpm workspaces. MCP SDK (stdio + Streamable HTTP). viem. Foundry
 |---|-------|--------|
 | 00 | Scaffold + Arc connectivity | done |
 | 01 | Escrow contract (ERC-20) + Foundry tests | done (14/14 incl fuzz) |
-| 02 | Gateway skeleton (MCP, no payment) | pending |
-| 03 | Ledger + EIP-712 auth + gating | pending |
-| 04 | Settlement worker | pending |
-| 05 | Demo: metered tool + LLM agent + dashboard + E2E | pending |
-| 06 | Polish: per_unit + landing page + README + docs | pending |
+| 02 | Gateway skeleton (MCP, no payment) | done (3/3 tests) |
+| 03 | Ledger + EIP-712 auth + gating | done (8/8 tests) |
+| 04 | Settlement worker | done |
+| 05 | Demo: metered tool + LLM agent + dashboard + E2E | done (E2E reconciles) |
+| 06 | Polish: per_unit + landing page + README + docs | done |
 
 ## Layout
 ```

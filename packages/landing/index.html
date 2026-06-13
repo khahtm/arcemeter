@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ArcMeter — pay-per-call for AI agents, settled on Arc</title>
+    <meta
+      name="description"
+      content="ArcMeter is an MCP gateway that charges AI agents per tool call in USDC, settled on Arc. Pricing lives in the tool schema; calls are metered before they run."
+    />
+    <link rel="stylesheet" href="/src/landing-styles.css" />
+  </head>
+  <body>
+    <header class="nav">
+      <div class="brand"><span class="logo">◢◣</span> ArcMeter</div>
+      <nav>
+        <a href="#how">How it works</a>
+        <a href="#why">Why MCP</a>
+        <a href="#code">Schema</a>
+        <a class="btn-ghost" href="http://localhost:5173">Live dashboard</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="pill">USDC-native · settled on Arc</div>
+        <h1>Pay-per-call billing for <span class="grad">AI agents</span>,<br />metered at the MCP layer.</h1>
+        <p class="sub">
+          ArcMeter sits between an agent and any tool, charging fractions of a cent per call against a
+          prepaid USDC escrow. Thousands of calls collapse into a single net settlement on Arc.
+        </p>
+        <div class="cta">
+          <a class="btn" href="http://localhost:5173">Open the live demo →</a>
+          <a class="btn-ghost" href="#how">See how it works</a>
+        </div>
+
+        <div class="meter-demo" id="meterDemo">
+          <div class="md-side agent">
+            <span class="md-label">Agent escrow</span>
+            <span class="md-value" id="agentVal">$1.0000</span>
+          </div>
+          <div class="md-flow"><span id="flowAmt">$0.0010</span> per call →</div>
+          <div class="md-side provider">
+            <span class="md-label">Provider</span>
+            <span class="md-value" id="provVal">$0.0000</span>
+          </div>
+        </div>
+      </section>
+
+      <section id="why" class="why">
+        <h2>Card rails can't do this. Raw crypto rails can't see it.</h2>
+        <div class="cards">
+          <div class="card">
+            <h3>Sub-cent is uneconomical on cards</h3>
+            <p>2.9% + $0.30 makes a $0.001 API call absurd. Agents need machine-granular pricing.</p>
+          </div>
+          <div class="card">
+            <h3>x402 stops at HTTP</h3>
+            <p>It can't see <em>which tool</em> an agent invokes or its declared price. ArcMeter meters the tool, not the request.</p>
+          </div>
+          <div class="card hl">
+            <h3>Price lives in the tool schema</h3>
+            <p>The agent sees the price on <code>tools/list</code> and pre-authorizes a capped charge — before the call ever runs.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="how" class="how">
+        <h2>How it works</h2>
+        <ol class="steps">
+          <li><span class="n">1</span><div><b>Deposit once.</b> The agent funds a USDC escrow on Arc. One on-chain tx.</div></li>
+          <li><span class="n">2</span><div><b>Sign each call.</b> The agent signs an EIP-712 authorization capping the charge, nonce, and deadline.</div></li>
+          <li><span class="n">3</span><div><b>Gateway meters off-chain.</b> Balance + policy checked against an internal ledger — never an RPC round-trip.</div></li>
+          <li><span class="n">4</span><div><b>Settle net.</b> Thousands of signed receipts batch into one <code>settle()</code> tx that pays the provider.</div></li>
+        </ol>
+      </section>
+
+      <section id="code" class="code">
+        <h2>Pricing is just metadata on the tool</h2>
+        <p class="sub">A standard MCP tool with an ArcMeter <code>_meta</code> extension. Nothing proprietary on the wire.</p>
+        <pre><code>{
+  "name": "premium_search",
+  "inputSchema": { "type": "object", "properties": { "query": { "type": "string" } } },
+  "_meta": {
+    "io.arcmeter/pricing": {
+      "model": "per_call",
+      "amount": "1000",        <span class="cmt">// USDC base units (6 dec) = $0.001</span>
+      "unit": "call",
+      "currency": "USDC",
+      "provider": "0x…"
+    }
+  }
+}</code></pre>
+      </section>
+
+      <section class="final">
+        <h2>One asset. One escrow. Every tool, metered.</h2>
+        <a class="btn" href="http://localhost:5173">Watch the money move →</a>
+      </section>
+    </main>
+
+    <footer>
+      <span>ArcMeter · v1 testnet reference implementation</span>
+      <span>USDC is the native gas token on Arc — agents hold one asset to transact and pay.</span>
+    </footer>
+
+    <script type="module" src="/src/landing-interactions.ts"></script>
+  </body>
+</html>

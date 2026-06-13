@@ -40,5 +40,18 @@ export function buildDefaultRegistry(): ToolRegistry {
     upstream: httpUpstreamAdapter(`http://localhost:${env.demoToolPort}/premium_search`),
   });
 
+  // per_unit example: charged amount * unitsConsumed (tokens), capped at the signed maxAmount.
+  registry.register({
+    name: "summarize",
+    description: "Summarize text. Charged per token consumed (per_unit) in USDC.",
+    inputSchema: {
+      type: "object",
+      properties: { text: { type: "string", description: "Text to summarize" } },
+      required: ["text"],
+    },
+    pricing: { model: "per_unit", amount: "10", unit: "token", currency: "USDC", provider },
+    upstream: httpUpstreamAdapter(`http://localhost:${env.demoToolPort}/summarize`),
+  });
+
   return registry;
 }

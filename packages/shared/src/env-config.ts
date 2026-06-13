@@ -1,6 +1,8 @@
 /** Typed environment config loader. Entrypoints call loadDotenv() first. */
 
 import { config as dotenvConfig } from "dotenv";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { type Address, type Hex, isAddress } from "viem";
 
 export interface ArcMeterEnv {
@@ -22,9 +24,28 @@ export interface ArcMeterEnv {
   demoToolPort: number;
 }
 
-/** Load .env from the repo root (idempotent). */
+/**
+ * Load .env (idempotent). When no explicit path is given, walk up from cwd to find
+ * the nearest .env — pnpm runs package scripts with cwd set to the package dir, so
+ * the monorepo-root .env would otherwise be missed.
+ */
 export function loadDotenv(path?: string): void {
-  dotenvConfig(path ? { path } : undefined);
+  if (path) {
+    dotenvConfig({ path });
+    return;
+  }
+  let dir = process.cwd();
+  for (let i = 0; i < 6; i++) {
+    const candidate = join(dir, ".env");
+    if (existsSync(candidate)) {
+      dotenvConfig({ path: candidate });
+      return;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  dotenvConfig(); // fall back to default behaviour
 }
 
 function req(name: string): string {
