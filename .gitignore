@@ -1,0 +1,25 @@
+node_modules/
+dist/
+build/
+out/
+cache/
+*.log
+.env
+.env.local
+*.tsbuildinfo
+
+# SQLite ledger (runtime data)
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+packages/gateway/data/
+
+# Foundry
+packages/contracts/out/
+packages/contracts/cache/
+packages/contracts/broadcast/
+
+# Vite
+packages/dashboard/dist/
+packages/landing/dist/

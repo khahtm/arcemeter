@@ -1,0 +1,28 @@
+{
+  "name": "arcmeter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ArcMeter — MCP agent metering gateway, pay-per-call in USDC settled on Arc",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "pnpm --filter @arcmeter/shared build",
+    "smoke": "pnpm --filter @arcmeter/shared build && tsx packages/shared/src/scripts/smoke.ts",
+    "gateway": "pnpm --filter @arcmeter/gateway start",
+    "demo:tool": "pnpm --filter @arcmeter/demo tool",
+    "demo:agent": "pnpm --filter @arcmeter/demo agent",
+    "demo:e2e": "pnpm --filter @arcmeter/demo e2e",
+    "dashboard": "pnpm --filter @arcmeter/dashboard dev",
+    "landing": "pnpm --filter @arcmeter/landing dev",
+    "test": "pnpm --filter @arcmeter/gateway test && pnpm --filter @arcmeter/shared test",
+    "test:contracts": "cd packages/contracts && forge test -vvv",
+    "typecheck": "pnpm -r --filter './packages/**' typecheck"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  },
+  "packageManager": "pnpm@10.28.2"
+}
