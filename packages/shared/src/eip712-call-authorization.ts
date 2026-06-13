@@ -23,6 +23,9 @@ import {
 export const EIP712_DOMAIN_NAME = "ArcMeter";
 export const EIP712_DOMAIN_VERSION = "1";
 
+/** `_meta` key under which the agent attaches its signed authorization to a tools/call. */
+export const AUTHORIZATION_META_KEY = "io.arcmeter/authorization";
+
 /** The struct fields, in the exact order hashed on-chain. */
 export const CALL_AUTHORIZATION_TYPES = {
   CallAuthorization: [
@@ -42,6 +45,53 @@ export interface CallAuthorization {
   maxAmount: bigint; // USDC base units (6 dec)
   nonce: bigint;
   deadline: bigint; // unix seconds
+}
+
+/** JSON-safe wire form of an authorization (bigints serialized as decimal strings). */
+export interface WireCallAuthorization {
+  agent: Address;
+  provider: Address;
+  toolId: Hex;
+  maxAmount: string;
+  nonce: string;
+  deadline: string;
+}
+
+export interface AuthorizationEnvelope {
+  auth: WireCallAuthorization;
+  signature: Hex;
+}
+
+export function toWireEnvelope(auth: CallAuthorization, signature: Hex): AuthorizationEnvelope {
+  return {
+    auth: {
+      agent: auth.agent,
+      provider: auth.provider,
+      toolId: auth.toolId,
+      maxAmount: auth.maxAmount.toString(),
+      nonce: auth.nonce.toString(),
+      deadline: auth.deadline.toString(),
+    },
+    signature,
+  };
+}
+
+export function fromWireEnvelope(env: AuthorizationEnvelope): {
+  auth: CallAuthorization;
+  signature: Hex;
+} {
+  const w = env.auth;
+  return {
+    auth: {
+      agent: w.agent,
+      provider: w.provider,
+      toolId: w.toolId,
+      maxAmount: BigInt(w.maxAmount),
+      nonce: BigInt(w.nonce),
+      deadline: BigInt(w.deadline),
+    },
+    signature: env.signature,
+  };
 }
 
 export function buildDomain(chainId: number, verifyingContract: Address): TypedDataDomain {
