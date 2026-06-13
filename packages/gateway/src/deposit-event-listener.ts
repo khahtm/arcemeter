@@ -43,7 +43,9 @@ export class DepositEventListener {
     this.running = true;
     try {
       const { publicClient, escrowAddress, ledger } = this.opts;
-      const latest = await publicClient.getBlockNumber();
+      // Always read fresh — viem caches getBlockNumber (~pollingInterval) by default,
+      // which would make an event poller miss freshly mined blocks.
+      const latest = await publicClient.getBlockNumber({ cacheTime: 0 });
       const cursor = ledger.getCursor();
       const fromBlock = cursor !== null ? cursor + 1n : (this.opts.fromBlock ?? 0n);
       if (fromBlock > latest) return;
