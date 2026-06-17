@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="g" x1="0" y1="64" x2="64" y2="0">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#8b5cf6"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#0d1220"/>
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="13.25" fill="none" stroke="#25304a" stroke-width="1.5"/>
+  <!-- ◢◣ : two triangles forming an upward meter peak -->
+  <polygon points="13,47 31,47 31,17" fill="url(#g)"/>
+  <polygon points="33,17 33,47 51,47" fill="url(#g)"/>
+</svg>
