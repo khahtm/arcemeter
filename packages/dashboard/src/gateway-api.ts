@@ -124,11 +124,18 @@ export const remoteSource: DataSource = {
   },
 };
 
-/** True if a live gateway answers /api/config quickly; false on Vercel/static hosting. */
+/**
+ * True only if a live gateway answers /api/config with real JSON config. Static
+ * hosts (Vercel SPA fallback) return index.html with 200 for unknown paths, so we
+ * must verify the content-type + payload — not just res.ok — or we'd false-positive.
+ */
 export async function detectGateway(): Promise<boolean> {
   try {
     const res = await fetch("/api/config", { signal: AbortSignal.timeout(1500) });
-    return res.ok;
+    if (!res.ok) return false;
+    if (!(res.headers.get("content-type") ?? "").includes("application/json")) return false;
+    const data = (await res.json()) as { chainId?: unknown };
+    return typeof data.chainId === "number";
   } catch {
     return false;
   }
