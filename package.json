@@ -16,6 +16,7 @@
     "demo:e2e": "pnpm --filter @arcmeter/demo e2e",
     "dashboard": "pnpm --filter @arcmeter/dashboard dev",
     "landing": "pnpm --filter @arcmeter/landing dev",
+    "build:web": "rm -rf dist && pnpm --filter @arcmeter/landing build && MSYS_NO_PATHCONV=1 DASHBOARD_BASE=/dashboard/ pnpm --filter @arcmeter/dashboard build && mkdir -p dist/dashboard && cp -r packages/landing/dist/. dist/ && cp -r packages/dashboard/dist/. dist/dashboard/",
     "test": "pnpm --filter @arcmeter/gateway test && pnpm --filter @arcmeter/shared test",
     "test:contracts": "cd packages/contracts && forge test -vvv",
     "typecheck": "pnpm -r --filter './packages/**' typecheck"
