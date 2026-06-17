@@ -21,6 +21,7 @@ import {
   parseUsdc,
 } from "@arcmeter/shared";
 import { ArcMeterAgent } from "./agent-sdk.ts";
+import { runScriptedMockAgent } from "./scripted-mock-agent.ts";
 
 const TASK =
   "Research the topic 'USDC on Arc' by issuing 3-5 premium_search queries with varied wording, " +
@@ -29,7 +30,15 @@ const TASK =
 async function main(): Promise<void> {
   loadDotenv();
   const env = loadEnv();
-  if (!env.anthropicApiKey) throw new Error("Set ANTHROPIC_API_KEY to run the LLM agent.");
+
+  // No keys? Run the scripted mock agent (ARCMETER_MOCK=1, or simply no Anthropic key)
+  // so the money-shot works with no chain and no API key.
+  if (env.mockMode || !env.anthropicApiKey) {
+    console.log("[demo:agent] mock mode — scripted agent (no Anthropic key / no chain).");
+    await runScriptedMockAgent(env);
+    return;
+  }
+
   if (!env.agentPrivateKey) throw new Error("Set AGENT_PRIVATE_KEY (funded) to run the LLM agent.");
   if (!env.escrowAddress) throw new Error("Set ESCROW_ADDRESS (deploy via M1) to run the LLM agent.");
 

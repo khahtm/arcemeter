@@ -25,6 +25,10 @@ export interface Balance {
   available: bigint;
 }
 
+export interface AgentBalance extends Balance {
+  agent: Address;
+}
+
 export interface ReceiptRow {
   agent: Address;
   nonce: bigint;
@@ -190,6 +194,19 @@ export class Ledger {
       .prepare("SELECT * FROM receipts ORDER BY created_at DESC LIMIT ?")
       .all(limit) as Array<Record<string, unknown>>;
     return rows.map(decodeReceipt);
+  }
+
+  /** All agents with funded escrows + their spend (for the dashboard agents table). */
+  listAgents(): AgentBalance[] {
+    const stmt = this.db.prepare("SELECT agent, deposited, spent FROM balances ORDER BY spent DESC");
+    stmt.setReadBigInts(true);
+    const rows = stmt.all() as Array<{ agent: string; deposited: bigint; spent: bigint }>;
+    return rows.map((r) => ({
+      agent: r.agent as Address,
+      deposited: r.deposited,
+      spent: r.spent,
+      available: r.deposited - r.spent,
+    }));
   }
 
   getCursor(): bigint | null {

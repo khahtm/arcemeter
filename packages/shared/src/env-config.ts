@@ -4,6 +4,12 @@ import { config as dotenvConfig } from "dotenv";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type Address, type Hex, isAddress } from "viem";
+import {
+  MOCK_ESCROW_ADDRESS,
+  MOCK_RPC_URL,
+  MOCK_USDC_ERC20_ADDRESS,
+  isMockEnabled,
+} from "./mock-defaults.js";
 
 export interface ArcMeterEnv {
   rpcUrl: string;
@@ -22,6 +28,8 @@ export interface ArcMeterEnv {
   settleMinBatchUsdc: bigint;
   anthropicApiKey?: string;
   demoToolPort: number;
+  /** ARCMETER_MOCK=1 — run the full demo with no keys, no chain, no Anthropic. */
+  mockMode: boolean;
 }
 
 /**
@@ -69,15 +77,19 @@ function optHex(name: string): Hex | undefined {
 }
 
 export function loadEnv(): ArcMeterEnv {
-  const usdc = req("USDC_ERC20_ADDRESS");
+  const mockMode = isMockEnabled();
+
+  // In mock mode, the required network vars default to mock stand-ins so the demo
+  // runs with an empty (or absent) .env. Real .env values still take precedence.
+  const usdc = process.env.USDC_ERC20_ADDRESS || (mockMode ? MOCK_USDC_ERC20_ADDRESS : req("USDC_ERC20_ADDRESS"));
   if (!isAddress(usdc)) throw new Error(`USDC_ERC20_ADDRESS invalid: ${usdc}`);
 
   return {
-    rpcUrl: req("ARC_TESTNET_RPC_URL"),
+    rpcUrl: process.env.ARC_TESTNET_RPC_URL || (mockMode ? MOCK_RPC_URL : req("ARC_TESTNET_RPC_URL")),
     chainId: Number(process.env.ARC_CHAIN_ID ?? 5042002),
     explorerUrl: process.env.ARC_EXPLORER_URL ?? "",
     usdcErc20Address: usdc,
-    escrowAddress: optAddress("ESCROW_ADDRESS"),
+    escrowAddress: optAddress("ESCROW_ADDRESS") ?? (mockMode ? MOCK_ESCROW_ADDRESS : undefined),
     settlerPrivateKey: optHex("SETTLER_PRIVATE_KEY"),
     agentPrivateKey: optHex("AGENT_PRIVATE_KEY"),
     ledgerDbPath: process.env.LEDGER_DB_PATH ?? "packages/gateway/data/ledger.sqlite",
@@ -89,5 +101,6 @@ export function loadEnv(): ArcMeterEnv {
     settleMinBatchUsdc: BigInt(process.env.SETTLE_MIN_BATCH_USDC ?? "10000"),
     anthropicApiKey: process.env.ANTHROPIC_API_KEY || undefined,
     demoToolPort: Number(process.env.DEMO_TOOL_PORT ?? 8788),
+    mockMode,
   };
 }

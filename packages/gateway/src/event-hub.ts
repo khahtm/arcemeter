@@ -14,7 +14,15 @@ export type ArcMeterEvent =
       at: number;
     }
   | { type: "low_balance"; agent: string; available: string; deposited: string; ratio: number; at: number }
-  | { type: "settled"; provider: string; txHash: string; count: number; total: string; at: number };
+  | { type: "settled"; provider: string; txHash: string; count: number; total: string; at: number }
+  | {
+      type: "rejected";
+      code: string;
+      message: string;
+      agent: string;
+      toolName: string;
+      at: number;
+    };
 
 export class EventHub {
   private readonly ee = new EventEmitter();

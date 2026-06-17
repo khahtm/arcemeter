@@ -1,11 +1,12 @@
 /** Dashboard HTTP + SSE API mounted on the gateway's express app. */
 
 import type { Express, Request, Response } from "express";
-import { type Address, isAddress } from "viem";
+import { type Address, type Hex, isAddress, keccak256, stringToHex } from "viem";
 import { formatUsdc } from "@arcmeter/shared";
 import type { Ledger } from "./ledger.js";
 import type { SettlementWorker } from "./settlement-worker.js";
 import type { EventHub } from "./event-hub.js";
+import type { MockScenario } from "./mock-scenario.js";
 
 export interface DashboardConfig {
   chainId: number;
@@ -20,10 +21,47 @@ export interface DashboardDeps {
   worker: SettlementWorker;
   hub: EventHub;
   config: DashboardConfig;
+  /** Mock mode: expose POST /api/mock/deposit so the agent can fund without a chain. */
+  mock?: boolean;
+  /** Mock scenario driver — exposes the gated-rejection log for the security panel. */
+  scenario?: MockScenario;
 }
 
 export function mountDashboardApi(app: Express, deps: DashboardDeps): void {
-  const { ledger, worker, hub, config } = deps;
+  const { ledger, worker, hub, config, mock, scenario } = deps;
+
+  app.get("/api/rejections", (_req: Request, res: Response) => {
+    const rejections = (scenario?.recentRejections() ?? []).map((r) => ({
+      code: r.code,
+      message: r.message,
+      agent: r.agent,
+      toolName: r.toolName,
+      at: r.at,
+    }));
+    res.json({ rejections });
+  });
+
+  // Mock-only: credit a deposit directly into the ledger (no on-chain Deposit event).
+  if (mock) {
+    app.post("/api/mock/deposit", (req: Request, res: Response) => {
+      const { agent, amount } = (req.body ?? {}) as { agent?: string; amount?: string };
+      if (!agent || !isAddress(agent)) return res.status(400).json({ error: "invalid agent address" });
+      let amt: bigint;
+      try {
+        amt = BigInt(amount ?? "0");
+      } catch {
+        return res.status(400).json({ error: "invalid amount" });
+      }
+      if (amt <= 0n) return res.status(400).json({ error: "amount must be > 0" });
+      // Unique synthetic (txHash, logIndex) so creditDeposit's idempotency allows repeat funds.
+      const txHash = keccak256(stringToHex(`mock-deposit:${agent}:${amount}:${Date.now()}`)) as Hex;
+      const credited = ledger.creditDeposit(agent, amt, txHash, 0, 0n);
+      if (credited) {
+        hub.publish({ type: "deposit", agent, amount: amt.toString(), at: Math.floor(Date.now() / 1000) });
+      }
+      res.json({ ok: credited, agent, amount: amt.toString(), txHash });
+    });
+  }
 
   app.get("/api/config", (_req, res) => {
     res.json({
@@ -45,6 +83,20 @@ export function mountDashboardApi(app: Express, deps: DashboardDeps): void {
       spentDisplay: formatUsdc(b.spent),
       availableDisplay: formatUsdc(b.available),
     });
+  });
+
+  app.get("/api/agents", (_req: Request, res: Response) => {
+    const agents = ledger.listAgents().map((a) => ({
+      agent: a.agent,
+      deposited: a.deposited.toString(),
+      spent: a.spent.toString(),
+      available: a.available.toString(),
+      depositedDisplay: formatUsdc(a.deposited),
+      spentDisplay: formatUsdc(a.spent),
+      availableDisplay: formatUsdc(a.available),
+      ratio: a.deposited > 0n ? Number(a.available) / Number(a.deposited) : 1,
+    }));
+    res.json({ agents });
   });
 
   app.get("/api/receipts", (req: Request, res: Response) => {

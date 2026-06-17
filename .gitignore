@@ -23,3 +23,8 @@ packages/contracts/broadcast/
 # Vite
 packages/dashboard/dist/
 packages/landing/dist/
+
+# Agent-local working memory (not part of the project)
+/MEMORY.md
+/memory/
+.claude/hooks/.logs/

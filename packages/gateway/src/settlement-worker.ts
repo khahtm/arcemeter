@@ -8,6 +8,7 @@
  */
 
 import { ESCROW_ABI } from "@arcmeter/shared";
+import { keccak256, stringToHex } from "viem";
 import type { Account, Address, Chain, Hex, PublicClient, WalletClient } from "viem";
 import type { Ledger, ReceiptRow } from "./ledger.js";
 
@@ -31,13 +32,16 @@ export interface SettlementResult {
 
 export interface SettlementWorkerOptions {
   ledger: Ledger;
-  walletClient: WalletClient;
-  publicClient: PublicClient;
-  account: Account;
-  chain: Chain;
+  /** Chain clients are required for real settlement; omitted (with mockTx) in mock mode. */
+  walletClient?: WalletClient;
+  publicClient?: PublicClient;
+  account?: Account;
+  chain?: Chain;
   escrowAddress: Address;
   minBatchUsdc: bigint;
   intervalSeconds: number;
+  /** Skip the on-chain settle() tx; mark receipts settled with a deterministic fake hash. */
+  mockTx?: boolean;
   now?: () => number;
   onSettled?: (r: SettlementResult) => void;
   onError?: (err: unknown) => void;
@@ -114,16 +118,24 @@ export class SettlementWorker {
       agentSignature: r.signature,
     }));
 
-    const { walletClient, publicClient, account, chain, escrowAddress, ledger } = this.opts;
-    const txHash = await walletClient.writeContract({
-      address: escrowAddress,
-      abi: ESCROW_ABI,
-      functionName: "settle",
-      args: [batch],
-      account,
-      chain,
-    });
-    await publicClient.waitForTransactionReceipt({ hash: txHash });
+    const { walletClient, publicClient, account, chain, escrowAddress, ledger, mockTx } = this.opts;
+    let txHash: Hex;
+    if (mockTx) {
+      // Mock settlement: no chain write. Derive a unique, real-looking 32-byte hash
+      // from the batch so the dashboard/receipts get a stable explorer-style id.
+      const seed = batch.map((b) => `${b.agent}:${b.nonce}:${b.amount}`).join("|");
+      txHash = keccak256(stringToHex(`mock-settle:${provider}:${seed}`));
+    } else {
+      txHash = await walletClient!.writeContract({
+        address: escrowAddress,
+        abi: ESCROW_ABI,
+        functionName: "settle",
+        args: [batch],
+        account: account!,
+        chain,
+      });
+      await publicClient!.waitForTransactionReceipt({ hash: txHash });
+    }
 
     // group nonces by agent for marking
     const byAgent = new Map<Address, bigint[]>();

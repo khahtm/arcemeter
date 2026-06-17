@@ -16,7 +16,7 @@ import {
 } from "@arcmeter/shared";
 import { type Address, type Hex, keccak256, stringToHex } from "viem";
 import { Ledger, type ReceiptRow } from "./ledger.js";
-import { PaymentError, type PaymentGate, type PreAuthorizeContext, type SettleLocalContext } from "./payment-gate.js";
+import { PaymentError, type PaymentErrorCode, type PaymentGate, type PreAuthorizeContext, type SettleLocalContext } from "./payment-gate.js";
 
 export interface PolicyConfig {
   perCallMax: bigint;
@@ -26,6 +26,8 @@ export interface PolicyConfig {
 export interface GateEvents {
   onReceipt?: (r: ReceiptRow) => void;
   onLowBalance?: (info: { agent: Address; available: bigint; deposited: bigint; ratio: number }) => void;
+  /** Fired when preAuthorize blocks a call before it ever runs (the gating story). */
+  onReject?: (info: { code: string; message: string; agent: Address; toolName: string; detail?: Record<string, unknown> }) => void;
 }
 
 export interface LedgerGateOptions {
@@ -45,24 +47,30 @@ export class LedgerPaymentGate implements PaymentGate {
     return this.opts.now ? this.opts.now() : Math.floor(Date.now() / 1000);
   }
 
+  /** Emit the gating signal, then throw — so the dashboard sees blocked-before-execution. */
+  private reject(toolName: string, agent: Address, code: PaymentErrorCode, message: string, detail?: Record<string, unknown>): never {
+    this.opts.events?.onReject?.({ code, message, agent, toolName, detail });
+    throw new PaymentError(code, message, detail);
+  }
+
   async preAuthorize(ctx: PreAuthorizeContext): Promise<void> {
     const { tool, auth, signature } = ctx;
     const { ledger, policy, chainId, escrowAddress } = this.opts;
 
     // 1. authorization must match the tool being called and its provider
     if (auth.toolId !== toolIdFromName(tool.name)) {
-      throw new PaymentError("AUTH_MISMATCH", "Authorization toolId does not match tool", {
+      this.reject(tool.name, auth.agent, "AUTH_MISMATCH", "Authorization toolId does not match tool", {
         expected: toolIdFromName(tool.name),
         got: auth.toolId,
       });
     }
     if (auth.provider.toLowerCase() !== tool.pricing.provider.toLowerCase()) {
-      throw new PaymentError("AUTH_MISMATCH", "Authorization provider does not match tool pricing");
+      this.reject(tool.name, auth.agent, "AUTH_MISMATCH", "Authorization provider does not match tool pricing");
     }
 
     // 2. deadline
     if (auth.deadline < BigInt(this.now())) {
-      throw new PaymentError("EXPIRED", "Authorization deadline has passed");
+      this.reject(tool.name, auth.agent, "EXPIRED", "Authorization deadline has passed");
     }
 
     // 3. signature (binds agent, amount, nonce, deadline to ArcMeter + chain + escrow).
@@ -73,16 +81,16 @@ export class LedgerPaymentGate implements PaymentGate {
     } catch {
       ok = false;
     }
-    if (!ok) throw new PaymentError("INVALID_SIGNATURE", "EIP-712 signature does not recover to agent");
+    if (!ok) this.reject(tool.name, auth.agent, "INVALID_SIGNATURE", "EIP-712 signature does not recover to agent");
 
     // 4. replay
     if (ledger.nonceUsed(auth.agent, auth.nonce)) {
-      throw new PaymentError("NONCE_REUSED", "Nonce already consumed", { nonce: auth.nonce.toString() });
+      this.reject(tool.name, auth.agent, "NONCE_REUSED", "Nonce already consumed", { nonce: auth.nonce.toString() });
     }
 
     // 5. per-call policy (worst case = signed maxAmount)
     if (auth.maxAmount > policy.perCallMax) {
-      throw new PaymentError("POLICY_PER_CALL_EXCEEDED", "maxAmount exceeds per-call policy", {
+      this.reject(tool.name, auth.agent, "POLICY_PER_CALL_EXCEEDED", "maxAmount exceeds per-call policy", {
         maxAmount: auth.maxAmount.toString(),
         perCallMax: policy.perCallMax.toString(),
       });
@@ -92,7 +100,7 @@ export class LedgerPaymentGate implements PaymentGate {
     const dayStart = startOfUtcDay(this.now());
     const spentToday = ledger.spentSince(auth.agent, dayStart);
     if (spentToday + auth.maxAmount > policy.dailyCap) {
-      throw new PaymentError("POLICY_DAILY_CAP_EXCEEDED", "Daily spend cap would be exceeded", {
+      this.reject(tool.name, auth.agent, "POLICY_DAILY_CAP_EXCEEDED", "Daily spend cap would be exceeded", {
         spentToday: spentToday.toString(),
         dailyCap: policy.dailyCap.toString(),
       });
@@ -101,7 +109,7 @@ export class LedgerPaymentGate implements PaymentGate {
     // 7. balance — worst case the call could cost maxAmount
     const bal = ledger.getBalance(auth.agent);
     if (bal.available < auth.maxAmount) {
-      throw new PaymentError("INSUFFICIENT_BALANCE", "Escrow balance below authorized maxAmount", {
+      this.reject(tool.name, auth.agent, "INSUFFICIENT_BALANCE", "Escrow balance below authorized maxAmount", {
         available: bal.available.toString(),
         required: auth.maxAmount.toString(),
         topUpNeeded: (auth.maxAmount - bal.available).toString(),
