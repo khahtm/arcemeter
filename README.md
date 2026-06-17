@@ -21,7 +21,7 @@ v1 testnet reference implementation. All milestones M0–M6 implemented; local t
 | Ledger + gating | vitest — debit, top-up rejection, replay, invalid-sig, policy |
 | Full loop reconciliation | `pnpm demo:e2e` — Anvil deploy + 50 metered calls + net settle, on-chain == off-chain ledger to the base unit |
 
-> Deploying to **Arc testnet** and running the **real LLM agent** need funded keys / an Anthropic API key — those steps are documented below but are not exercised by the local test suite.
+> Deploying to **Arc testnet** and running the **real LLM agent** need funded keys / an Anthropic API key. For a keyless run, `ARCMETER_MOCK=1` drives the entire split-screen demo against a mock chain with a scripted agent — see "Mock mode" below.
 
 ## Key design decisions
 
@@ -71,6 +71,25 @@ pnpm test:contracts       # forge test (incl. fuzz)
 ```
 
 ## Run the live demo (split-screen money-shot)
+
+### Mock mode — no keys, no chain, no Anthropic (recommended for a quick look)
+
+Set `ARCMETER_MOCK=1` (in `.env`, or inline per terminal). The gateway runs fully
+metered against a **mock chain**: deposits are credited via `POST /api/mock/deposit`,
+settlement produces a deterministic fake tx hash, and `pnpm demo:agent` runs a
+**scripted agent** in place of the LLM. EIP-712 authorizations are still signed and
+verified for real — only the chain I/O and the LLM are mocked.
+
+```bash
+ARCMETER_MOCK=1 pnpm demo:tool      # terminal 1 — metered tool API
+ARCMETER_MOCK=1 pnpm gateway        # terminal 2 — gateway (metered, mock chain)
+pnpm dashboard                      # terminal 3 — http://localhost:5173
+ARCMETER_MOCK=1 pnpm demo:agent     # terminal 4 — scripted agent drives receipts
+```
+Watch receipts stream onto the dashboard, then hit **Settle on Arc** to collapse them
+into one (mock) settlement. No `.env` values are required when `ARCMETER_MOCK=1`.
+
+### Real mode (Arc testnet, needs keys)
 
 Terminal 1 — metered tool API:
 ```bash
