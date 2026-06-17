@@ -1,205 +1,74 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+/** ArcMeter live metering terminal — composes the dashboard from focused panels. */
+
+import { useMemo, useState } from "react";
+import { useDashboardState } from "./use-dashboard-state.ts";
 import {
-  type ArcMeterEvent,
-  type GatewayConfig,
-  type ReceiptView,
-  type SettlementView,
-  fetchBalance,
-  fetchConfig,
-  fetchReceipts,
-  formatUsdc,
-  subscribeEvents,
-  triggerSettle,
-} from "./gateway-api.ts";
+  computeKpis,
+  deriveSettlements,
+  gasSaved,
+  providerSplit,
+  spendSeries,
+  toolBreakdown,
+} from "./metrics.ts";
+import { StatusBar } from "./components/status-bar.tsx";
+import { KpiStrip } from "./components/kpi-strip.tsx";
+import { SpendChart } from "./components/spend-chart.tsx";
+import { SettlePanel } from "./components/settle-panel.tsx";
+import { ToolBreakdown } from "./components/tool-breakdown.tsx";
+import { AgentsPanel } from "./components/agents-panel.tsx";
+import { ProviderSplit } from "./components/provider-split.tsx";
+import { SecurityPanel } from "./components/security-panel.tsx";
+import { SettlementsPanel } from "./components/settlements-panel.tsx";
+import { ReceiptsFeed } from "./components/receipts-feed.tsx";
+import { DetailDrawer, type Selection } from "./components/detail-drawer.tsx";
 
 export function Dashboard() {
-  const [config, setConfig] = useState<GatewayConfig | null>(null);
-  const [agent, setAgent] = useState<string | null>(null);
-  const [deposited, setDeposited] = useState(0n);
-  const [spent, setSpent] = useState(0n);
-  const [receipts, setReceipts] = useState<ReceiptView[]>([]);
-  const [settlements, setSettlements] = useState<SettlementView[]>([]);
-  const [settling, setSettling] = useState(false);
-  const [lowBalance, setLowBalance] = useState(false);
-  const flash = useRef<HTMLDivElement>(null);
+  const s = useDashboardState();
+  const [selection, setSelection] = useState<Selection | null>(null);
 
-  // initial load
-  useEffect(() => {
-    void fetchConfig().then(setConfig);
-    void fetchReceipts().then((rs) => {
-      setReceipts(rs);
-      const a = rs[0]?.agent;
-      if (a) {
-        setAgent(a);
-        void refreshBalance(a);
-      }
-    });
-  }, []);
-
-  const refreshBalance = useCallback(async (a: string) => {
-    const b = await fetchBalance(a);
-    setDeposited(BigInt(b.deposited));
-    setSpent(BigInt(b.spent));
-  }, []);
-
-  // live events
-  useEffect(() => {
-    return subscribeEvents((e: ArcMeterEvent) => {
-      if (e.type === "deposit") {
-        setAgent(e.agent);
-        setDeposited((d) => d + BigInt(e.amount));
-      } else if (e.type === "receipt") {
-        setAgent(e.agent);
-        setSpent((s) => s + BigInt(e.amount));
-        setReceipts((rs) => [
-          {
-            agent: e.agent,
-            provider: e.provider,
-            toolName: e.toolName,
-            nonce: e.nonce,
-            amount: e.amount,
-            amountDisplay: formatUsdc(e.amount),
-            settled: false,
-            settleTx: null,
-            at: e.at,
-          },
-          ...rs,
-        ].slice(0, 200));
-        pulse();
-      } else if (e.type === "low_balance") {
-        setLowBalance(true);
-      } else if (e.type === "settled") {
-        setReceipts((rs) => rs.map((r) => (r.settled ? r : { ...r, settled: true, settleTx: e.txHash })));
-      }
-    });
-  }, []);
-
-  function pulse() {
-    const el = flash.current;
-    if (!el) return;
-    el.classList.remove("pulse");
-    void el.offsetWidth;
-    el.classList.add("pulse");
-  }
-
-  async function onSettle() {
-    setSettling(true);
-    try {
-      const results = await triggerSettle();
-      setSettlements((s) => [...results, ...s]);
-    } catch (err) {
-      alert(`Settle failed: ${err instanceof Error ? err.message : err}`);
-    } finally {
-      setSettling(false);
-    }
-  }
-
-  const available = deposited - spent;
-  const accrued = receipts.filter((r) => !r.settled).reduce((sum, r) => sum + BigInt(r.amount), 0n);
-  const ratio = deposited > 0n ? Number(available) / Number(deposited) : 1;
+  const kpis = useMemo(() => computeKpis(s.receipts), [s.receipts]);
+  const tools = useMemo(() => toolBreakdown(s.receipts), [s.receipts]);
+  const series = useMemo(() => spendSeries(s.receipts), [s.receipts]);
+  const settlements = useMemo(() => deriveSettlements(s.receipts), [s.receipts]);
+  const providers = useMemo(() => providerSplit(s.receipts), [s.receipts]);
+  const saved = useMemo(() => gasSaved(s.receipts, settlements.length), [s.receipts, settlements.length]);
 
   return (
     <div className="app">
-      <header>
-        <div className="brand">
-          <span className="logo">◢◣</span> ArcMeter
-          <span className="tag">agent metering · settled on Arc</span>
-        </div>
-        <div className="chain">
-          {config ? `chain ${config.chainId}` : "connecting…"}
-          {config && <code className="addr">escrow {short(config.escrowAddress)}</code>}
-        </div>
-      </header>
+      <StatusBar config={s.config} connected={s.connected} liveAgent={s.liveAgent} />
+      <KpiStrip kpis={kpis} txsSaved={saved.saved} />
 
-      <section className="split">
-        <Panel
-          kind="agent"
-          title="Agent escrow"
-          sub={agent ? short(agent) : "waiting for deposit…"}
-          big={formatUsdc(available)}
-          rows={[
-            ["Deposited", formatUsdc(deposited)],
-            ["Spent", formatUsdc(spent)],
-          ]}
-          bar={ratio}
-          warn={lowBalance}
+      <div className="grid grid-main">
+        <SpendChart series={series} />
+        <SettlePanel
+          pendingVolume={kpis.pendingVolume}
+          pendingCount={kpis.pendingCount}
+          settling={s.settling}
+          lowBalance={s.lowBalance}
+          lastSettleTx={s.lastSettleTx}
+          config={s.config}
+          onSettle={s.onSettle}
         />
-        <Panel
-          kind="provider"
-          title="Provider balance"
-          sub={config ? short(config.provider) : ""}
-          big={formatUsdc(accrued)}
-          rows={[
-            ["Accrued (unsettled)", formatUsdc(accrued)],
-            ["Calls", String(receipts.filter((r) => !r.settled).length)],
-          ]}
-          bar={deposited > 0n ? Number(accrued) / Number(deposited) : 0}
-        />
-      </section>
-
-      <div className="settle-bar">
-        <button className="settle" onClick={onSettle} disabled={settling || accrued === 0n}>
-          {settling ? "Settling on Arc…" : `⚡ Settle on Arc (${formatUsdc(accrued)})`}
-        </button>
-        {lowBalance && <span className="low">⚠ low balance — agent should top up</span>}
       </div>
 
-      {settlements.length > 0 && (
-        <section className="settlements">
-          <h3>Settlements</h3>
-          {settlements.map((s) => (
-            <div className="settle-row" key={s.txHash}>
-              <span>net {s.totalDisplay} → {short(s.provider)} · {s.count} calls</span>
-              {s.explorerUrl ? (
-                <a href={s.explorerUrl} target="_blank" rel="noreferrer">{short(s.txHash)} ↗</a>
-              ) : (
-                <code>{short(s.txHash)}</code>
-              )}
-            </div>
-          ))}
-        </section>
-      )}
+      <div className="grid grid-3">
+        <ToolBreakdown stats={tools} onSelect={setSelection} />
+        <ProviderSplit slices={providers} />
+        <AgentsPanel agents={s.agents} liveAgent={s.liveAgent} onSelect={setSelection} />
+      </div>
 
-      <section className="receipts" ref={flash}>
-        <h3>Live receipts <span className="count">{receipts.length}</span></h3>
-        <div className="log">
-          {receipts.length === 0 && <div className="empty">No calls yet. Run the agent.</div>}
-          {receipts.map((r) => (
-            <div className={`receipt ${r.settled ? "done" : ""}`} key={`${r.agent}-${r.nonce}`}>
-              <span className="tool">{r.toolName}</span>
-              <span className="amt">{r.amountDisplay}</span>
-              <span className="nonce">#{r.nonce.slice(0, 8)}</span>
-              <span className="state">{r.settled ? "settled" : "pending"}</span>
-            </div>
-          ))}
-        </div>
-      </section>
+      <div className="grid grid-2">
+        <SecurityPanel rejections={s.rejections} totalCalls={kpis.totalCalls} />
+        <ReceiptsFeed receipts={s.receipts} />
+      </div>
+
+      <SettlementsPanel settlements={settlements} config={s.config} onSelect={setSelection} />
+
+      <footer className="foot">
+        ArcMeter · metered at the MCP layer · settled on Arc · <span className="foot-mock">mock data</span> · click a tool / agent / settlement to drill in
+      </footer>
+
+      <DetailDrawer selection={selection} receipts={s.receipts} onClose={() => setSelection(null)} />
     </div>
   );
-}
-
-function Panel(props: {
-  kind: "agent" | "provider";
-  title: string;
-  sub: string;
-  big: string;
-  rows: [string, string][];
-  bar: number;
-  warn?: boolean;
-}) {
-  return (
-    <div className={`panel ${props.kind} ${props.warn ? "warn" : ""}`}>
-      <div className="panel-title">{props.title}</div>
-      <div className="panel-sub">{props.sub}</div>
-      <div className="panel-big">{props.big}</div>
-      <div className="meter"><div className="fill" style={{ width: `${Math.max(0, Math.min(1, props.bar)) * 100}%` }} /></div>
-      {props.rows.map(([k, v]) => (
-        <div className="panel-row" key={k}><span>{k}</span><span>{v}</span></div>
-      ))}
-    </div>
-  );
-}
-
-function short(s: string): string {
-  return s.length > 12 ? `${s.slice(0, 6)}…${s.slice(-4)}` : s;
 }

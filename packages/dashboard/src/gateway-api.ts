@@ -25,7 +25,21 @@ export type ArcMeterEvent =
   | { type: "deposit"; agent: string; amount: string; at: number }
   | { type: "receipt"; agent: string; provider: string; toolName: string; nonce: string; amount: string; at: number }
   | { type: "low_balance"; agent: string; available: string; deposited: string; ratio: number; at: number }
-  | { type: "settled"; provider: string; txHash: string; count: number; total: string; at: number };
+  | { type: "settled"; provider: string; txHash: string; count: number; total: string; at: number }
+  | { type: "rejected"; code: string; message: string; agent: string; toolName: string; at: number };
+
+export interface RejectionView {
+  code: string;
+  message: string;
+  agent: string;
+  toolName: string;
+  at: number;
+}
+
+export async function fetchRejections(): Promise<RejectionView[]> {
+  const { rejections } = await (await fetch("/api/rejections")).json();
+  return rejections;
+}
 
 export interface SettlementView {
   provider: string;
@@ -36,12 +50,28 @@ export interface SettlementView {
   explorerUrl: string | null;
 }
 
+export interface AgentView {
+  agent: string;
+  deposited: string;
+  spent: string;
+  available: string;
+  depositedDisplay: string;
+  spentDisplay: string;
+  availableDisplay: string;
+  ratio: number;
+}
+
+export async function fetchAgents(): Promise<AgentView[]> {
+  const { agents } = await (await fetch("/api/agents")).json();
+  return agents;
+}
+
 export async function fetchConfig(): Promise<GatewayConfig> {
   return (await fetch("/api/config")).json();
 }
 
 export async function fetchReceipts(): Promise<ReceiptView[]> {
-  const { receipts } = await (await fetch("/api/receipts?limit=200")).json();
+  const { receipts } = await (await fetch("/api/receipts?limit=500")).json();
   return receipts;
 }
 
