@@ -1,20 +1,19 @@
-/** Dashboard data layer: initial load + live SSE merge + manual settle trigger. */
+/** Dashboard data layer: auto-selects a live gateway or the in-browser mock engine,
+ * then merges its event stream and exposes a manual settle trigger. */
 
-import { type Dispatch, type SetStateAction, useCallback, useEffect, useState } from "react";
+import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef, useState } from "react";
 import {
   type AgentView,
   type ArcMeterEvent,
+  type DataSource,
   type GatewayConfig,
   type ReceiptView,
   type RejectionView,
-  fetchAgents,
-  fetchConfig,
-  fetchReceipts,
-  fetchRejections,
+  detectGateway,
   formatUsdc,
-  subscribeEvents,
-  triggerSettle,
+  remoteSource,
 } from "./gateway-api.ts";
+import { MockEngine } from "./mock-engine.ts";
 
 const MAX_RECEIPTS = 500;
 const MAX_REJECTIONS = 80;
@@ -26,6 +25,7 @@ export interface DashboardState {
   rejections: RejectionView[];
   liveAgent: string | null;
   connected: boolean;
+  standalone: boolean;
   settling: boolean;
   lowBalance: boolean;
   lastSettleTx: string | null;
@@ -39,63 +39,47 @@ export function useDashboardState(): DashboardState {
   const [rejections, setRejections] = useState<RejectionView[]>([]);
   const [liveAgent, setLiveAgent] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
+  const [standalone, setStandalone] = useState(false);
   const [settling, setSettling] = useState(false);
   const [lowBalance, setLowBalance] = useState(false);
   const [lastSettleTx, setLastSettleTx] = useState<string | null>(null);
+  const source = useRef<DataSource | null>(null);
 
   useEffect(() => {
-    void fetchConfig().then(setConfig);
-    void fetchReceipts().then(setReceipts);
-    void fetchAgents().then(setAgents);
-    void fetchRejections().then(setRejections);
-  }, []);
+    let unsub: (() => void) | undefined;
+    let cancelled = false;
 
-  useEffect(() => {
-    return subscribeEvents((e: ArcMeterEvent) => {
-      setConnected(true);
-      if (e.type === "deposit") {
-        setLiveAgent(e.agent);
-        upsertAgentDeposit(setAgents, e.agent, e.amount);
-      } else if (e.type === "receipt") {
-        setLiveAgent(e.agent);
-        upsertAgentSpend(setAgents, e.agent, e.amount);
-        setReceipts((rs) =>
-          [
-            {
-              agent: e.agent,
-              provider: e.provider,
-              toolName: e.toolName,
-              nonce: e.nonce,
-              amount: e.amount,
-              amountDisplay: formatUsdc(e.amount),
-              settled: false,
-              settleTx: null,
-              at: e.at,
-            },
-            ...rs,
-          ].slice(0, MAX_RECEIPTS),
-        );
-      } else if (e.type === "low_balance") {
-        setLowBalance(true);
-      } else if (e.type === "settled") {
-        setReceipts((rs) => rs.map((r) => (r.settled ? r : { ...r, settled: true, settleTx: e.txHash })));
-        setLowBalance(false);
-        void fetchAgents().then(setAgents);
-      } else if (e.type === "rejected") {
-        setRejections((rj) =>
-          [{ code: e.code, message: e.message, agent: e.agent, toolName: e.toolName, at: e.at }, ...rj].slice(0, MAX_REJECTIONS),
-        );
-      }
-    });
+    void (async () => {
+      const hasGateway = await detectGateway();
+      if (cancelled) return;
+      const src: DataSource = hasGateway ? remoteSource : new MockEngine();
+      source.current = src;
+      setStandalone(!hasGateway);
+
+      void src.config().then((c) => !cancelled && setConfig(c));
+      void src.getReceipts().then((r) => !cancelled && setReceipts(r));
+      void src.getAgents().then((a) => !cancelled && setAgents(a));
+      void src.getRejections().then((r) => !cancelled && setRejections(r));
+
+      unsub = src.subscribe((e) => {
+        setConnected(true);
+        handleEvent(e, { setLiveAgent, setAgents, setReceipts, setRejections, setLowBalance, refreshAgents: () => void src.getAgents().then(setAgents) });
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
   }, []);
 
   const onSettle = useCallback(async () => {
+    if (!source.current) return;
     setSettling(true);
     try {
-      const results = await triggerSettle();
-      if (results[0]) setLastSettleTx(results[0].txHash);
-      // settled receipts also arrive via SSE; refresh agents to reflect payouts.
-      void fetchAgents().then(setAgents);
+      const res = await source.current.settle();
+      if (res) setLastSettleTx(res.txHash);
+      void source.current.getAgents().then(setAgents);
     } catch (err) {
       alert(`Settle failed: ${err instanceof Error ? err.message : err}`);
     } finally {
@@ -103,14 +87,52 @@ export function useDashboardState(): DashboardState {
     }
   }, []);
 
-  return { config, receipts, agents, rejections, liveAgent, connected, settling, lowBalance, lastSettleTx, onSettle };
+  return { config, receipts, agents, rejections, liveAgent, connected, standalone, settling, lowBalance, lastSettleTx, onSettle };
 }
 
-function upsertAgentSpend(set: Dispatch<SetStateAction<AgentView[]>>, agent: string, amount: string): void {
-  set((list) => mergeAgent(list, agent, 0n, BigInt(amount)));
+interface Setters {
+  setLiveAgent: (a: string) => void;
+  setAgents: Dispatch<SetStateAction<AgentView[]>>;
+  setReceipts: Dispatch<SetStateAction<ReceiptView[]>>;
+  setRejections: Dispatch<SetStateAction<RejectionView[]>>;
+  setLowBalance: (v: boolean) => void;
+  refreshAgents: () => void;
 }
-function upsertAgentDeposit(set: Dispatch<SetStateAction<AgentView[]>>, agent: string, amount: string): void {
-  set((list) => mergeAgent(list, agent, BigInt(amount), 0n));
+
+function handleEvent(e: ArcMeterEvent, s: Setters): void {
+  if (e.type === "deposit") {
+    s.setLiveAgent(e.agent);
+    s.setAgents((list) => mergeAgent(list, e.agent, BigInt(e.amount), 0n));
+  } else if (e.type === "receipt") {
+    s.setLiveAgent(e.agent);
+    s.setAgents((list) => mergeAgent(list, e.agent, 0n, BigInt(e.amount)));
+    s.setReceipts((rs) =>
+      [
+        {
+          agent: e.agent,
+          provider: e.provider,
+          toolName: e.toolName,
+          nonce: e.nonce,
+          amount: e.amount,
+          amountDisplay: formatUsdc(e.amount),
+          settled: false,
+          settleTx: null,
+          at: e.at,
+        },
+        ...rs,
+      ].slice(0, MAX_RECEIPTS),
+    );
+  } else if (e.type === "low_balance") {
+    s.setLowBalance(true);
+  } else if (e.type === "settled") {
+    s.setReceipts((rs) => rs.map((r) => (r.settled ? r : { ...r, settled: true, settleTx: e.txHash })));
+    s.setLowBalance(false);
+    s.refreshAgents();
+  } else if (e.type === "rejected") {
+    s.setRejections((rj) =>
+      [{ code: e.code, message: e.message, agent: e.agent, toolName: e.toolName, at: e.at }, ...rj].slice(0, MAX_REJECTIONS),
+    );
+  }
 }
 
 /** Apply a deposit/spend delta to an agent row (creating it if new), recompute display. */

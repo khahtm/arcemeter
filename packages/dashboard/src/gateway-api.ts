@@ -101,6 +101,39 @@ export function subscribeEvents(onEvent: (e: ArcMeterEvent) => void): () => void
   return () => es.close();
 }
 
+/** Common data-origin contract: a live gateway (remote) or the in-browser mock engine. */
+export interface DataSource {
+  config(): Promise<GatewayConfig>;
+  getReceipts(): Promise<ReceiptView[]>;
+  getAgents(): Promise<AgentView[]>;
+  getRejections(): Promise<RejectionView[]>;
+  subscribe(cb: (e: ArcMeterEvent) => void): () => void;
+  settle(): Promise<{ txHash: string } | null>;
+}
+
+/** Gateway-backed source (local dev with `pnpm gateway`). */
+export const remoteSource: DataSource = {
+  config: fetchConfig,
+  getReceipts: fetchReceipts,
+  getAgents: fetchAgents,
+  getRejections: fetchRejections,
+  subscribe: subscribeEvents,
+  settle: async () => {
+    const r = await triggerSettle();
+    return r[0] ? { txHash: r[0].txHash } : null;
+  },
+};
+
+/** True if a live gateway answers /api/config quickly; false on Vercel/static hosting. */
+export async function detectGateway(): Promise<boolean> {
+  try {
+    const res = await fetch("/api/config", { signal: AbortSignal.timeout(1500) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 /** Format 6-decimal USDC base units (string/bigint) to a "$x.xx" display. */
 export function formatUsdc(baseUnits: string | bigint): string {
   const n = typeof baseUnits === "bigint" ? baseUnits : BigInt(baseUnits || "0");
